@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Markam · COD desk</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1120px;padding:0 5% 64px;background:#f6f6f1;color:#173931;font:16px/1.5 system-ui}
+header,section,nav,article,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:24px 0;border-bottom:1px solid #d5ddd6;justify-content:space-between}
+strong{letter-spacing:.15em}small,footer,p{color:#516862}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.05em;margin:34px 0 0}p{margin:6px 0 20px}
+button,select,input,.upload{font:inherit;color:inherit;background:white;border:1px solid #c7d4cb;border-radius:9px;padding:10px 14px;max-width:100%}
+button,.upload,select{cursor:pointer}button:hover,.upload:hover{box-shadow:0 0 0 2px #8dbfaf}
+.upload,button.primary{background:#144e40;color:white}input[type=file]{position:absolute;width:1px;height:1px;opacity:0}.upload:focus-within{outline:3px solid teal}
+aside{background:#163d35;color:white;display:grid;grid-template-columns:repeat(4,1fr);margin:26px 0;border-radius:16px;padding:22px;gap:16px}
+aside b{display:block;font-size:30px;color:#c9f29c}nav{margin:18px 0}nav input,article div{flex:1;min-width:150px}
+article{background:white;padding:18px;margin:8px 0;border-radius:12px;border:1px solid #dee5df;overflow-wrap:anywhere}
+article small{display:block}footer{margin-top:25px;font-size:14px}dialog{width:min(94%,490px);border:none;border-radius:16px;color:inherit;padding:26px}dialog::backdrop{background:#112a2580}textarea{font:inherit;width:100%;padding:12px;margin:10px 0;border-radius:8px}#notice{display:block;margin-top:15px}
+@media(max-width:680px){aside{grid-template-columns:repeat(2,1fr)}article div{flex-basis:100%}article{gap:8px}button,select,.upload{padding:10px}}
+</style>
+<header><strong>MARKAM / COD</strong><small>Local session · No store connection</small></header>
+<main>
+<h1>Confirm before dispatch</h1>
+<p>Import Shopify orders, review each message and record the customer's reply.</p>
+<section>
+<label class="upload">Import orders CSV<input type="file" id="file" accept=".csv,text/csv"></label>
+<button id="demo">Try sample orders</button><button id="save">Export progress</button><button id="clear">Clear</button>
+</section>
+<output id="notice" aria-live="polite">Export before closing this tab. Reimport the progress CSV to resume.</output>
+<aside id="stats"></aside>
+<nav><input id="query" aria-label="Search orders" placeholder="Search name or order number">
+<select id="filter" aria-label="Filter by status"><option>All orders</option></select>
+<select id="language" aria-label="Message language"><option>English</option><option>Hinglish</option></select></nav>
+<div id="list"></div>
+<button hidden id="more">Show more</button>
+</main>
+<footer>Updates stay in this tab. Only contact customers who agreed to WhatsApp messages. A cancellation request requires a separate review in Shopify.</footer>
+<dialog id="preview"><h2>Review confirmation</h2><p id="recipient"></p>
+<label>Message<textarea rows="5" id="message"></textarea></label>
+<p id="hint"></p>
+<section><button id="send" class="primary">Open WhatsApp</button><button id="close">Close</button></section></dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const states = ['Pending','Contacted','Confirmed','Cancel requested'];
+const example = `Name,Shipping Name,Shipping Phone,Payment Method,Total,Currency,Financial Status,Fulfillment Status,Cancelled at
+#101,Asha Demo,,Cash on Delivery (COD),1299,INR,pending,unfulfilled,
+#101,,,,,,,,
+#102,Sam Demo,,COD,799,INR,pending,unfulfilled,
+#103,Riya Demo,,COD,1400,INR,pending,unfulfilled,
+#104,Dev Demo,,Card,600,INR,paid,unfulfilled,`;
+function csv(text) {
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  for (let i=0; i<text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (quoted && text[i+1] === '"') {cell += '"'; i++}
+      else quoted = !quoted;
+    } else if (!quoted && (ch === ',' || ch === '\n' || ch === '\r')) {
+      row.push(cell.trim()); cell = '';
+      if (ch !== ',') {
+        if (row.some(Boolean)) rows.push(row);
+        row = [];
+        if (ch === '\r' && text[i+1] === '\n') i++;
+      }
+    } else cell += ch;
+  }
+  if (quoted) throw Error('Unclosed CSV quote. Check the export.');
+  row.push(cell.trim());
+  if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+function phone(value) {
+  const digits = value.replace(/^[']/, '').replace(/[ ()+.-]/g,'');
+  return /^(91)?[6-9]\d{9}$/.test(digits) ? '91'+digits.slice(-10) : '';
+}
+function parse(text) {
+  const [head=[], ...rows] = csv(text);
+  const keys = head.map(s=>s.toLowerCase());
+  for (const key of ['name','payment method','total','currency','financial status','fulfillment status','cancelled at']) {
+    if (!keys.includes(key)) throw Error('Missing column: '+key+'. Choose a Shopify orders CSV.');
+  }
+  const unique = new Map();
+  for (const row of rows) {
+    const get = key => row[keys.indexOf(key)] || '';
+    const id = get('name');
+    if (!id || unique.has(id) || !get('payment method')) continue;
+    if (!/^(cod|cash on delivery( *\(cod\))?)$/i.test(get('payment method')) ||
+        !/^pending$/i.test(get('financial status')) || get('cancelled at') ||
+        !/^unfulfilled$/i.test(get('fulfillment status')) ||
+        !/^inr$/i.test(get('currency')) || !/^\d+(\.\d{1,2})?$/.test(get('total'))) continue;
+    const status = get('markam status');
+    unique.set(id,{id,name:get('shipping name'),mobile:phone(get('shipping phone') || get('phone')),
+      amount:get('total'),status:states.includes(status)?status:states[0],demo:get('markam demo')==='yes'});
+  }
+  return [...unique.values()];
+}
+function progress(data) {
+  const quote = v => '"' + (/^[=+@-]/.test(v) ? "'" : '') + v.replaceAll('"','""') + '"';
+  const rows = data.map(o=>[o.id,o.name,o.mobile,'COD',o.amount,'INR','pending','unfulfilled','',o.status,o.demo?'yes':'no']);
+  return [example.split('\n')[0]+',Markam Status,Markam Demo',...rows.map(r=>r.map(quote).join(','))].join('\r\n');
+}
+let orders=[], limit=50, active;
+function element(tag,text) {
+  const el=document.createElement(tag);
+  el.textContent=text;
+  return el;
+}
+function review(o) {
+  active=o;
+  $('recipient').textContent=o.mobile?'+'+o.mobile:'No valid Indian mobile number';
+  $('message').value=$('language').value==='English'
+    ? 'Hello! Please confirm your cash on delivery order '+o.id+' for ₹'+o.amount+'. Reply YES to confirm or CANCEL to request cancellation.'
+    : 'Namaste! Aapka COD order '+o.id+' ₹'+o.amount+' ka hai. Confirm karne ke liye YES aur cancel request ke liye CANCEL reply karein.';
+  $('send').disabled=o.demo || !o.mobile || !states.slice(0,2).includes(o.status);
+  $('hint').textContent=o.demo?'Sample only. Sending is disabled.':$('send').disabled?'Check the number and order status before contacting.':'Opening WhatsApp shares this number and draft with WhatsApp. Check the recipient before sending.';
+  $('preview').showModal();
+}
+$('close').onclick=()=>$('preview').close();
+$('send').onclick=()=>{
+  if (!active || $('send').disabled) return;
+  window.open('https://wa.me/'+active.mobile+'?text='+encodeURIComponent($('message').value),'_blank','noopener,noreferrer');
+  $('preview').close();
+};
+function render() {
+  $('stats').replaceChildren(...states.map(status=>{
+    const box=element('div',status);
+    box.append(element('b',orders.filter(o=>o.status===status).length));
+    return box;
+  }));
+  const matches=orders.filter(o=>(!$('filter').selectedIndex || o.status===$('filter').value) &&
+    (o.id+' '+o.name).toLowerCase().includes($('query').value.toLowerCase()));
+  $('list').replaceChildren();
+  if (!matches.length) $('list').append(element('p',orders.length?'No matching orders.':'Import a CSV or try the sample to see your queue.'));
+  for (const o of matches.slice(0,limit)) {
+    const row=element('article',''), info=element('div',o.id+' · '+(o.name || 'Customer'));
+    info.append(element('small','₹'+o.amount+' · '+(o.demo?'Sample':o.mobile?'•••• '+o.mobile.slice(-4):'Check phone')));
+    const select=element('select','');
+    select.setAttribute('aria-label','Status '+o.id);
+    states.forEach(s=>select.add(new Option(s,s,false,s===o.status)));
+    select.onchange=()=>{o.status=select.value;render()};
+    const draft=element('button','Review draft');
+    draft.onclick=()=>review(o);
+    row.append(info,select,draft);
+    $('list').append(row);
+  }
+  $('more').hidden=matches.length<=limit;
+  $('save').disabled=!orders.length;
+}
+function replace(data,label) {
+  if (orders.length && !confirm('Replace this queue? Unsaved changes will be lost.')) return;
+  orders=data;
+  $('query').value=''; $('filter').selectedIndex=0; limit=50;
+  $('notice').textContent=label+' · '+orders.length+' orders. Only pending, unfulfilled INR COD orders are included. Export before closing.';
+  render();
+}
+$('file').onchange=async e=>{
+  const file=e.target.files[0];
+  if (!file) return;
+  e.target.value='';
+  try {
+    if (file.size>10000000) throw Error('Choose a CSV under 10 MB.');
+    const data=parse(await file.text());
+    if (!data.length) throw Error('No matching pending COD orders. Your current queue is unchanged.');
+    replace(data,'CSV imported');
+  } catch(err) {$('notice').textContent=err.message}
+};
+$('demo').onclick=()=>replace(parse(example).map(o=>({...o,demo:true})),'Sample mode');
+$('clear').onclick=()=>replace([],'Cleared');
+$('save').onclick=()=>{
+  const link=element('a','');
+  link.href=URL.createObjectURL(new Blob(['\uFEFF',progress(orders)],{type:'text/csv;charset=utf-8'}));
+  link.download='markam-progress.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+};
+states.forEach(s=>$('filter').add(new Option(s,s)));
+$('more').onclick=()=>{limit+=50;render()};
+$('query').oninput=$('filter').onchange=()=>{limit=50;render()};
+render();
+</script></html>
