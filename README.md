@@ -4,6 +4,14 @@ A local cash-on-delivery review queue for Indian Shopify merchants. Turn an orde
 
 **[Download ZIP](https://github.com/theroshanshow/markam-shopify-cod/archive/refs/heads/main.zip)** · Extract the ZIP, open **index.html** in Chrome and choose **Try sample orders**. The sample disables WhatsApp. No installation, Shopify credentials or API keys are needed.
 
+## Try a two-minute dispatch test
+
+Use **Try sample orders** on your phone or laptop. Choose Hinglish, open a draft, mark one sample Confirmed and export progress. Refresh, import that file and check whether the same order is still Confirmed.
+
+[Share your test result](https://github.com/theroshanshow/markam-shopify-cod/issues/3) with your device type and one step you would change. No real orders, screenshots or customer information please.
+
+**Want to contribute?** Start with the [Hindi draft](https://github.com/theroshanshow/markam-shopify-cod/issues/1) or [skipped-order summary](https://github.com/theroshanshow/markam-shopify-cod/issues/2). The [contribution guide](CONTRIBUTING.md) explains local setup and tests.
+
 ## Daily workflow
 
 1. Export orders from one store as a UTF-8 CSV. Choose **Import orders CSV**. Check the queue against Shopify before contacting anyone.
